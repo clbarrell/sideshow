@@ -1,0 +1,113 @@
+.regatta-phone {
+  --crew: #315c9b;
+  --crew-paper: color-mix(in srgb, var(--crew) 22%, #fff9e8);
+  --ink: #102c43;
+  --paper: #f6e7c5;
+  --river: #0b5f86;
+  box-sizing: border-box;
+  display: grid;
+  min-height: 100dvh;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 12px;
+  overflow: hidden;
+  padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  color: var(--ink);
+  background: linear-gradient(90deg, transparent 7px, rgba(16, 44, 67, .1) 7px 8px, transparent 8px calc(100% - 8px), rgba(16, 44, 67, .1) calc(100% - 8px) calc(100% - 7px), transparent calc(100% - 7px)), var(--paper);
+  font-family: system-ui, sans-serif;
+}
+.regatta-phone.is-looking-up { grid-template-rows: auto minmax(0, 1fr) auto; }
+.regatta-loading { place-content: center; text-align: center; gap: 8px; }
+.regatta-loading strong { font: bold 28px Georgia, serif; }
+.regatta-loading span { font-weight: 750; }
+
+.regatta-header { display: grid; grid-template-columns: 64px 1fr auto; min-width: 0; min-height: 64px; align-items: center; border: 2px solid var(--ink); border-top: 5px solid var(--crew); background: #fff8e7; box-shadow: 0 3px 6px rgba(16, 44, 67, .16); }
+.regatta-header > div { min-width: 0; padding: 7px 9px; }
+.regatta-header > div > span { display: block; overflow: hidden; font-size: 11px; font-weight: 950; letter-spacing: .05em; text-overflow: ellipsis; white-space: nowrap; }
+.regatta-header strong { display: block; margin-top: 3px; font: bold 24px/.95 Georgia, serif; letter-spacing: .01em; }
+.regatta-phone .regatta-mark { display: grid; width: 55px; height: 50px; place-items: center; background: var(--crew); clip-path: polygon(0 0, 100% 0, 83% 50%, 100% 100%, 0 100%); }
+.regatta-phone .regatta-mark svg { width: 32px; height: 32px; margin-right: 5px; fill: none; stroke: #fff8e7; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+.regatta-phone .mark-sun { clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.regatta-phone .mark-sun svg { width: 26px; height: 26px; margin-right: 14px; stroke: var(--ink); }
+.regatta-phone .mark-gull { clip-path: none; border-radius: 0 24px 24px 0; }
+.regatta-phone .mark-kite { clip-path: polygon(0 0, 100% 0, 85% 25%, 100% 50%, 85% 75%, 100% 100%, 0 100%); }
+.regatta-phone .regatta-look-up > .regatta-mark { width: 88px; height: 78px; }
+.regatta-phone .regatta-look-up > .regatta-mark svg { width: 49px; height: 49px; }
+.regatta-phone .regatta-look-up > .mark-sun svg { width: 38px; height: 38px; margin-right: 22px; }
+.regatta-sound { width: 44px; min-height: 48px; border: 0; border-left: 2px solid var(--ink); background: transparent; color: var(--ink); font-size: 22px; font-weight: 950; }
+.regatta-sound:active { background: rgba(246, 231, 197, .42); }
+
+.regatta-status { display: grid; min-height: 60px; align-content: center; padding: 8px; border-block: 2px solid var(--ink); text-align: center; }
+.regatta-status strong { font-size: 19px; line-height: 1; letter-spacing: .025em; }
+.regatta-status span { margin-top: 4px; font-size: 13px; font-weight: 750; line-height: 1.15; }
+.regatta-status em { margin-top: 4px; color: #a44525; font-size: 12px; font-style: normal; font-weight: 950; }
+.regatta-control { display: grid; min-height: 0; gap: 9px; }
+.regatta-control button, .regatta-row-control button { min-height: 72px; border: 3px solid var(--ink); border-radius: 0; background: #fff8e7; color: var(--ink); box-shadow: 0 4px 7px rgba(16, 44, 67, .18); font-family: inherit; touch-action: manipulation; }
+.regatta-control button:active:not(:disabled), .regatta-row-control button:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 3px rgba(16, 44, 67, .18); }
+.regatta-control button:focus-visible, .regatta-row-control button:focus-visible, .regatta-sound:focus-visible { outline: 5px solid #edad32; outline-offset: 3px; }
+.regatta-control button:disabled, .regatta-row-control button:disabled { opacity: 1; }
+.regatta-control button:disabled:not(.is-picked) { background: #eadcc0; color: #445360; }
+.regatta-control .is-picked, .regatta-trim .is-picked { background: var(--crew-paper); box-shadow: inset 0 0 0 4px var(--crew), 0 4px 7px rgba(16, 44, 67, .18); }
+.regatta-control button i, .regatta-control button strong, .regatta-control button small { display: block; }
+.regatta-control button i { font-size: clamp(42px, 10vw, 68px); font-style: normal; line-height: 1; }
+.regatta-control button strong { margin-top: 12px; font: bold clamp(18px, 5vw, 34px)/.9 Georgia, serif; letter-spacing: -.025em; }
+.regatta-control button small { margin-top: 9px; font-size: 10px; font-weight: 950; letter-spacing: .06em; }
+.regatta-helm { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.regatta-helm button { display: grid; place-content: center; padding: 8px 3px; }
+.regatta-trim { grid-template-columns: 1fr 1fr; }
+.regatta-trim button { display: grid; place-content: center; padding: 12px 4px; }
+.regatta-trim .push { background: #efc36d; }
+.regatta-trim .brace { background: #a8ceb8; }
+.regatta-phone .regatta-phone-sail { width: min(72px, 19vw); height: 68px; justify-self: center; fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.regatta-phone .regatta-phone-sail .sail-cloth { fill: #fff8e7; }
+
+.regatta-row-control { display: grid; min-height: 0; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+.regatta-beat-rail { padding: 4px 8px 0; }
+.regatta-rail-track { position: relative; height: 32px; margin: 0 8px; border-bottom: 5px solid var(--river); }
+.regatta-beat-window { position: absolute; bottom: -5px; height: 5px; background: #edad32; }
+.regatta-rail-track .beat { position: absolute; bottom: -13px; display: grid; width: 23px; height: 23px; place-items: center; transform: translateX(-50%); border: 2px solid var(--ink); border-radius: 50%; background: #fff8e7; color: var(--ink); font-size: 12px; font-style: normal; font-weight: 1000; }
+.regatta-rail-track .is-current { outline: 3px solid #edad32; }
+.regatta-rail-track .is-window { background: #edad32; }
+.regatta-rail-track .is-hit { background: #b6e5c7; }
+.regatta-rail-track .is-miss { background: #f3c4b8; }
+.regatta-rail-pointer { position: absolute; top: 0; width: 0; height: 0; transform: translateX(-50%); border: 6px solid transparent; border-top: 9px solid var(--ink); }
+.regatta-rail-labels { display: flex; justify-content: space-between; margin-top: 16px; font-size: 9px; font-weight: 900; letter-spacing: .04em; }
+.regatta-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.regatta-row-control button { display: grid; min-height: 0; align-content: center; justify-items: center; gap: 8px; background: var(--crew-paper); }
+.regatta-row-control button:disabled { background: #e5dcc7; }
+.regatta-row-control button.is-strike { background: #f5c45b; box-shadow: inset 0 0 0 5px #fff8e7, 0 4px 7px rgba(16, 44, 67, .18); }
+.regatta-row-control button.is-hit { background: #b6e5c7; }
+.regatta-row-control button.is-miss { background: #f3c4b8; }
+.regatta-row-control button span { font-size: clamp(17px, 4.5vw, 24px); font-weight: 950; letter-spacing: .05em; }
+.regatta-row-control button strong { font: bold clamp(76px, 21vw, 132px)/.8 Georgia, serif; letter-spacing: -.04em; }
+.regatta-row-control button small { margin-top: 5px; font-size: 12px; font-weight: 950; letter-spacing: .1em; }
+.regatta-phone .regatta-oars { width: min(140px, 38vw); height: 62px; fill: #fff8e7; stroke: var(--ink); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+
+.regatta-look-up { display: grid; min-height: 0; place-content: center; place-items: center; gap: 12px; border: 2px solid var(--ink); padding: 16px; background: #fff8e7; text-align: center; }
+.regatta-look-up > span { font-size: 13px; font-weight: 1000; letter-spacing: .16em; }
+.regatta-look-up h1 { margin: 0; font: bold clamp(31px, 10vw, 54px)/.95 Georgia, serif; letter-spacing: -.035em; }
+.regatta-look-up p { max-width: 315px; margin: 0; font-size: 17px; font-weight: 760; line-height: 1.15; }
+.regatta-example { display: grid; min-width: min(90%, 320px); padding: 13px 18px; border: 2px solid var(--ink); background: var(--crew-paper); }
+.regatta-example b { font-size: 28px; line-height: 1; letter-spacing: .11em; }
+.regatta-phone footer { display: flex; justify-content: space-between; border-top: 2px solid var(--ink); padding-top: 7px; font-size: 12px; font-weight: 950; letter-spacing: .07em; }
+
+@media (max-height: 560px) {
+  .regatta-phone { gap: 6px; padding-block: max(7px, env(safe-area-inset-top)) max(7px, env(safe-area-inset-bottom)); }
+  .regatta-header { grid-template-columns: 47px 1fr auto; min-height: 42px; }
+  .regatta-phone .regatta-header .regatta-mark { width: 43px; height: 36px; }
+  .regatta-phone .regatta-header .regatta-mark svg { width: 25px; height: 25px; }
+  .regatta-header strong { font-size: 17px; }
+  .regatta-status { min-height: 44px; padding-block: 4px; }
+  .regatta-status span { font-size: 11px; }
+  .regatta-control { gap: 6px; }
+  .regatta-control button { min-height: 56px; }
+  .regatta-control button i { font-size: 31px; }
+  .regatta-control button strong { margin-top: 4px; font-size: 19px; }
+  .regatta-control button small { margin-top: 4px; font-size: 9px; }
+  .regatta-row-control { gap: 5px; }
+  .regatta-row-control button strong { font-size: 68px; }
+  .regatta-phone .regatta-oars { height: 35px; }
+  .regatta-phone .regatta-phone-sail { height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .regatta-control button:active:not(:disabled), .regatta-row-control button:active:not(:disabled) { transform: none; box-shadow: 0 4px 7px rgba(16, 44, 67, .18); }
+}

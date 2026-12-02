@@ -1,6 +1,6 @@
 import { routePartykitRequest } from "partyserver";
 import { Room, hashToken } from "./room";
-import { makeRoomCode } from "../shared/protocol";
+import { makeRoomCode, type PartyMode } from "../shared/protocol";
 
 export { Room };
 
@@ -15,11 +15,13 @@ export default {
       if (ip && !(await env.ROOM_CREATION_RATE_LIMITER.limit({ key: ip })).success) {
         return new Response("Too many parties", { status: 429 });
       }
+      const mode = await requestedMode(request);
+      if (!mode) return new Response("Invalid party mode", { status: 400 });
 
       for (let attempt = 0; attempt < 8; attempt++) {
         const code = makeRoomCode();
         const hostToken = randomToken();
-        const created = await env.Room.getByName(code).provision(await hashToken(hostToken));
+        const created = await env.Room.getByName(code).provision(await hashToken(hostToken), mode);
         if (created) {
           return Response.json(
             { code, hostToken },
@@ -61,4 +63,21 @@ function sameOrigin(request: Request, url: URL): boolean {
 function randomToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+async function requestedMode(request: Request): Promise<PartyMode | null> {
+  try {
+    if (Number(request.headers.get("Content-Length")) > 1024) return null;
+    const raw = await request.text();
+    if (raw.length > 1024) return null;
+    if (!raw.trim()) return "standard";
+    const body: unknown = JSON.parse(raw);
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
+    const keys = Object.keys(body);
+    if (keys.some((key) => key !== "mode")) return null;
+    const mode = Object.hasOwn(body, "mode") ? (body as { mode: unknown }).mode : "standard";
+    return mode === "standard" || mode === "large" ? mode : null;
+  } catch {
+    return null;
+  }
 }

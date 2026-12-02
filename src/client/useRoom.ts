@@ -1,14 +1,16 @@
 import PartySocket from "partysocket";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceKey } from "./identity";
-import type { ClientMsg, Player, RoomState, ServerMsg } from "../shared/protocol";
+import type { ClientMsg, Player, RoomState, RoundRecord, ServerMsg } from "../shared/protocol";
 
 export interface RoomHandle {
   you: Player | null;
   state: RoomState | null;
+  history: RoundRecord[] | null;
   error: string | null;
   waiting: string | null;
   connected: boolean;
+  authenticated: boolean;
   send: (msg: ClientMsg) => void;
   /** Send opaque game traffic. The shell never looks inside `d`. */
   sendGame: (d: unknown, to?: string) => void;
@@ -32,9 +34,11 @@ export function useRoom(opts: Options): RoomHandle {
   const { code, role } = opts;
   const [you, setYou] = useState<Player | null>(null);
   const [state, setState] = useState<RoomState | null>(null);
+  const [history, setHistory] = useState<RoundRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
   const socketRef = useRef<PartySocket | null>(null);
 
   // Keep callbacks in a ref so a re-render never tears down the socket.
@@ -46,9 +50,11 @@ export function useRoom(opts: Options): RoomHandle {
 
     setYou(null);
     setState(null);
+    setHistory(null);
     setError(null);
     setWaiting(null);
     setConnected(false);
+    setAuthenticated(false);
 
     const socket = new PartySocket({
       host: window.location.host,
@@ -62,6 +68,7 @@ export function useRoom(opts: Options): RoomHandle {
     const hello = () => {
       if (socketRef.current !== socket) return;
       setConnected(true);
+      setAuthenticated(false);
       setError(null);
       setWaiting(null);
       const message: ClientMsg = role === "host"
@@ -77,11 +84,17 @@ export function useRoom(opts: Options): RoomHandle {
         case "welcome":
           setYou(msg.you);
           setState(msg.state);
+          if (msg.state.phase !== "standings") setHistory(null);
+          setAuthenticated(true);
           setError(null);
           setWaiting(null);
           break;
         case "state":
           setState(msg.state);
+          if (msg.state.phase !== "standings") setHistory(null);
+          break;
+        case "history":
+          setHistory(msg.history);
           break;
         case "launch":
           cb.current.onLaunch?.(msg.gameId, msg.seed);
@@ -103,6 +116,7 @@ export function useRoom(opts: Options): RoomHandle {
     socket.addEventListener("close", (event) => {
       if (socketRef.current !== socket) return;
       setConnected(false);
+      setAuthenticated(false);
       if (event.code === 4001) setError("This party is open on another screen.");
       if (event.code === 4003) setError("This screen doesn't have the host key for this party.");
       if (event.code === 4004) setError("This party doesn't exist anymore.");
@@ -121,5 +135,5 @@ export function useRoom(opts: Options): RoomHandle {
 
   const sendGame = useCallback((d: unknown, to?: string) => send({ t: "g", d, to }), [send]);
 
-  return { you, state, error, waiting, connected, send, sendGame };
+  return { you, state, history, error, waiting, connected, authenticated, send, sendGame };
 }

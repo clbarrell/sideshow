@@ -1,0 +1,83 @@
+.pad.large-party-phone {
+  --ticket-ink: #142e31;
+  --ticket-paper: #f9eed8;
+  --ticket-gold: #f3c264;
+  min-height: 100dvh;
+  height: auto;
+  gap: 20px;
+  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  background: var(--ticket-ink);
+  color: var(--ticket-paper);
+  touch-action: pan-y;
+}
+
+.seat-ticket {
+  padding: 22px;
+  border-radius: 6px;
+  background: var(--ticket-paper);
+  color: var(--ticket-ink);
+  box-shadow: 0 6px 16px #091c2238;
+}
+
+.seat-ticket .pad-party-name {
+  align-items: baseline;
+  justify-content: space-between;
+  opacity: 1;
+  margin: 0;
+  padding-bottom: 14px;
+  border-bottom: 2px solid currentColor;
+  font-size: 13px;
+  letter-spacing: .045em;
+}
+
+.seat-ticket .pad-party-name span:first-child { overflow-wrap: anywhere; }
+.seat-ticket .pad-party-name span + span { flex-shrink: 0; padding-left: 0; border: 0; }
+
+.seat-ticket__identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding-block: 28px;
+}
+
+.seat-ticket__number {
+  display: grid;
+  justify-items: center;
+  min-width: 76px;
+  gap: 2px;
+  padding: 8px 7px 10px;
+  border-top: 6px solid var(--seat-color);
+  background: var(--ticket-ink);
+  color: var(--ticket-paper);
+}
+
+.seat-ticket__number span, .seat-ticket__count {
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.seat-ticket__number span { font-size: 12px; text-transform: uppercase; letter-spacing: .09em; }
+.seat-ticket__number b { font: bold 44px/.92 Georgia, serif; }
+.seat-ticket .pad-name { overflow-wrap: anywhere; font: bold clamp(26px, 7.5vw, 38px)/1.08 Georgia, serif; }
+.seat-ticket__count { margin: 5px 0 0; font-size: 15px; color: #375751; }
+.seat-ticket .pad-note { margin: 0; padding-top: 15px; border-top: 1px dashed #8f998b; font-size: 16px; opacity: 1; }
+.seat-ticket .pad-next-round { margin: 0 0 12px; }
+
+.large-party-phone .pad-score {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  column-gap: 16px;
+  row-gap: 5px;
+  margin-bottom: auto;
+  border-top: 2px solid var(--ticket-gold);
+  border-radius: 0;
+  padding: 20px 0;
+  background: transparent;
+}
+.seat-ticket__score-title { grid-column: 1 / -1; margin: 0 0 10px; font-size: 18px; }
+.large-party-phone .pad-score-place { font: bold 52px/1 Georgia, serif; color: var(--ticket-gold); }
+.large-party-phone .pad-score-pts { font-size: 24px; }
+.large-party-phone .pad-score-sub { grid-column: 1 / -1; opacity: 1; color: #bdd2cd; }
+.large-party-phone .ready-button { background: var(--ticket-gold); color: var(--ticket-ink); }
+.large-party-phone .ready-button.is-on { background: #bfe7ca; color: var(--ticket-ink); box-shadow: none; }

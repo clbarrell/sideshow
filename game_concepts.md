@@ -548,6 +548,27 @@ Supports 3–10 players with maps sized at launch: 12 provinces for 3–4, 15 fo
 
 ---
 
+## 25. Regatta
+
+Four crews of up to six players race boats on a shared board. Helm chooses the route, trim decides whether to risk a shortcut, and rowers make the speed gamble pay off.
+
+**Design proposal:** [Regatta game spec](docs/concepts/regatta.md) · [Large-party mode plan](docs/design/large-party-mode.md). Not implemented.
+
+| | |
+| --- | --- |
+| **Shape** | 12–24 players, four balanced crews, three rotating stations |
+| **Screen** | Four lanes sharing one gate and beat display; true heat distance shows race progress |
+| **Controls** | Portrait, one or three large buttons depending on role; simultaneous route/trim decision then two rowing beats |
+| **Escalation** | Different visible risk/reward routes, fixed generous timing; final heat worth double |
+| **Elimination** | None; every gate and heat is a fresh opportunity |
+| **Scoring** | Three sprint rankings determine crew result; all teammates receive equal party points |
+| **Length** | About 3m 15s including staging and practice |
+| **Risk** | Callers dictate choices, rowing becomes trivial, or mixed crew sizes create a systematic advantage |
+
+First purpose-built large-party game. Test a complete six-gate heat with unequal and mixed-skill crews before polishing the whole three-heat game.
+
+---
+
 ## Mutators worth stealing
 
 - **Joint Venture** mutates One Body, Ten Drivers: players voluntarily splice into two-to-five-person chains. Everyone privately commits a direction; plurality moves the body, ties make it collapse, and larger chains trade strength for coordination.

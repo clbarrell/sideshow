@@ -93,6 +93,7 @@ function stateOf(message: Message) {
   return message.state as {
     activeRound?: { gameId: string; seed: number; participantIds?: string[] } | null;
     gameId?: string | null;
+    mode?: "standard" | "large";
     partyName?: string;
     phase?: string;
     round?: number;
@@ -146,7 +147,7 @@ describe("room reconnect protocol", () => {
     expect(stateOf(await joinHost(reconnected, hostToken)).partyName).toBe("Chris's Party");
   });
 
-  it("migrates and persists an empty party name for legacy room state", async () => {
+  it("migrates and persists standard mode and an empty party name for legacy room state", async () => {
     const { code, hostToken } = await createParty();
     const host = await connect(code);
     await joinHost(host, hostToken);
@@ -155,14 +156,15 @@ describe("room reconnect protocol", () => {
     await runInDurableObject(room, async (_instance, durable) => {
       const legacyState = { ...await durable.storage.get<RoomState>("state") } as Partial<RoomState>;
       delete legacyState.partyName;
+      delete legacyState.mode;
       await durable.storage.put("state", legacyState);
     });
     await evictDurableObject(room, { webSockets: "close" });
 
     const reconnected = await connect(code);
-    expect(stateOf(await joinHost(reconnected, hostToken)).partyName).toBe("");
+    expect(stateOf(await joinHost(reconnected, hostToken))).toMatchObject({ partyName: "", mode: "standard" });
     await runInDurableObject(room, async (_instance, durable) => {
-      await expect(durable.storage.get<RoomState>("state")).resolves.toMatchObject({ partyName: "" });
+      await expect(durable.storage.get<RoomState>("state")).resolves.toMatchObject({ partyName: "", mode: "standard" });
     });
   });
 

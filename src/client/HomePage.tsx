@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { hostToken, lastHostedParty, rememberHostToken } from "./identity";
+import { hostedPartyMode, hostToken, lastHostedParty, rememberHostToken } from "./identity";
+import type { PartyMode } from "../shared/protocol";
 import "./home.css";
 
 export type HomePageProps = {
@@ -11,6 +12,8 @@ type StartActionsProps = {
   creating: boolean;
   error: string | null;
   previous: string | null;
+  mode: PartyMode;
+  setMode: (mode: PartyMode) => void;
   setCode: (code: string) => void;
   startParty: () => void;
   navigateParty: (code: string) => void;
@@ -24,6 +27,7 @@ function defaultNavigateParty(code: string) {
 export function HomePage({ navigateParty = defaultNavigateParty }: HomePageProps) {
   const previous = lastHostedParty();
   const [code, setCode] = useState("");
+  const [mode, setMode] = useState<PartyMode>("standard");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,10 +43,14 @@ export function HomePage({ navigateParty = defaultNavigateParty }: HomePageProps
     setCreating(true);
     setError(null);
     try {
-      const response = await fetch("/api/rooms", { method: "POST" });
+      const response = await fetch("/api/rooms", mode === "large" ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      } : { method: "POST" });
       if (!response.ok) throw new Error("create failed");
       const party = (await response.json()) as { code: string; hostToken: string };
-      rememberHostToken(party.code, party.hostToken);
+      rememberHostToken(party.code, party.hostToken, mode);
       navigateParty(party.code);
     } catch {
       setError("Couldn't start a party. Try again.");
@@ -56,6 +64,8 @@ export function HomePage({ navigateParty = defaultNavigateParty }: HomePageProps
       creating={creating}
       error={error}
       previous={previous}
+      mode={mode}
+      setMode={setMode}
       setCode={setCode}
       startParty={() => void startParty()}
       navigateParty={navigateParty}
@@ -74,6 +84,8 @@ function StartActions({
   creating,
   error,
   previous,
+  mode,
+  setMode,
   setCode,
   startParty,
   navigateParty,
@@ -83,7 +95,20 @@ function StartActions({
 
   return (
     <section className="home-actions" aria-label="Start or resume a party">
-      <p className="home-actions__eyebrow"><i aria-hidden="true" /> Your game night starts here</p>
+      <fieldset className="home-modes" disabled={creating} aria-describedby="party-mode-hint">
+        <legend>Party size</legend>
+        <div>
+          <label>
+            <input type="radio" name="party-mode" checked={mode === "standard"} onChange={() => setMode("standard")} />
+            <span>Standard <small>Up to 10</small></span>
+          </label>
+          <label>
+            <input type="radio" name="party-mode" checked={mode === "large"} onChange={() => setMode("large")} />
+            <span>Large party <small>Up to 24</small></span>
+          </label>
+        </div>
+      </fieldset>
+      <p id="party-mode-hint" className="home-mode-hint">{mode === "large" ? "Large parties play Regatta with 12–24 players." : "Choose from the standard game catalogue."}</p>
       <button
         className="home-primary"
         type="button"
@@ -102,7 +127,7 @@ function StartActions({
 
       {resumablePrevious && (
         <button className="home-previous" type="button" onClick={() => navigateParty(resumablePrevious)}>
-          <span>Return to your last party</span>
+          <span>Return to your last party{hostedPartyMode(resumablePrevious) === "large" && <small>Large party · up to 24</small>}</span>
           <b>{resumablePrevious}</b>
         </button>
       )}

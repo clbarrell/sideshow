@@ -1,3 +1,5 @@
+import type { PartyMode } from "../shared/protocol";
+
 /**
  * Identity lives on the device, not in the room.
  *
@@ -11,6 +13,11 @@ const KEY = "party.deviceKey";
 const NAME = "party.name";
 const LAST_PARTY = "party.lastHosted";
 const HOST_TOKEN = "party.hostToken.";
+const HOST_MODE = "party.hostMode.";
+
+export function seatLabel(seat: number) {
+  return String(seat + 1).padStart(2, "0");
+}
 
 export function deviceKey(): string {
   let k = localStorage.getItem(KEY);
@@ -53,15 +60,20 @@ export function lastHostedParty(): string | null {
   return localStorage.getItem(LAST_PARTY);
 }
 
-export function rememberHostedParty(code: string) {
+export function hostedPartyMode(code: string): PartyMode {
+  return localStorage.getItem(HOST_MODE + code) === "large" ? "large" : "standard";
+}
+
+export function rememberHostedParty(code: string, mode?: PartyMode) {
   localStorage.setItem(LAST_PARTY, code);
+  if (mode) localStorage.setItem(HOST_MODE + code, mode);
 }
 
 export function hostToken(code: string): string | null {
   return localStorage.getItem(HOST_TOKEN + code);
 }
 
-export function rememberHostToken(code: string, token: string) {
+export function rememberHostToken(code: string, token: string, mode: PartyMode = "standard") {
   localStorage.setItem(HOST_TOKEN + code, token);
-  rememberHostedParty(code);
+  rememberHostedParty(code, mode);
 }

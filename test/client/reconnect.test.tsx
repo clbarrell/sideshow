@@ -227,6 +227,24 @@ describe("controller reconnect", () => {
     expect(await screen.findByText("Recovered kart controls")).toBeTruthy();
   });
 
+  it("keeps a late large-party seat on the next-round screen until play ends", async () => {
+    render(<ControllerApp code="SEED" />);
+    const socket = socketHarness.sockets[0];
+    const late = { ...playingWelcome.you, id: "late", seat: 23 };
+    const state = { ...playingWelcome.state, mode: "large", players: [late] };
+    await act(async () => { socket.receive({ ...playingWelcome, you: late, state }); });
+
+    expect(screen.getByRole("heading", { name: "Next round" })).toBeTruthy();
+    expect(screen.getByText("24")).toBeTruthy();
+    expect(screen.getByText("1/24 joined")).toBeTruthy();
+    expect(screen.queryByText("Recovered kart controls")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Ready up/ })).toBeNull();
+
+    await act(async () => { socket.receive({ t: "state", state: { ...state, phase: "lobby", activeRound: null } }); });
+    expect(screen.getByRole("button", { name: /Ready up/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Next round" })).toBeNull();
+  });
+
   it("makes confirmed readiness and its undo action explicit on the phone", async () => {
     render(<ControllerApp code="READY" />);
     const socket = socketHarness.sockets[0];
@@ -308,6 +326,34 @@ describe("controller reconnect", () => {
     expect(gameHarness.createHost).toHaveBeenCalledWith(
       expect.objectContaining({ seed: playingWelcome.state.activeRound.seed }),
     );
+  });
+
+  it("restarts a large-party projector from its seed only after a reconnect welcome", async () => {
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+    localStorage.setItem("party.hostToken.SEED", "host-secret");
+    render(<HostApp code="SEED" />);
+    const socket = socketHarness.sockets[0];
+    await waitFor(() => expect(socket.sent.some((wire) => JSON.parse(wire).t === "hello")).toBe(true));
+    const welcome = {
+      ...playingWelcome,
+      you: { ...playingWelcome.you, id: "host", seat: -1 },
+      state: { ...playingWelcome.state, mode: "large", players: [playingWelcome.you] },
+    };
+    await act(async () => { socket.receive(welcome); });
+    await waitFor(() => expect(gameHarness.createHost).toHaveBeenCalledTimes(1));
+    const original = gameHarness.current!;
+
+    await act(async () => { socket.close(); });
+    expect(original.destroy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status").textContent).toContain("Projector reconnecting");
+    await act(async () => { socket.dispatchEvent(new Event("open")); });
+    expect(gameHarness.createHost).toHaveBeenCalledTimes(1);
+
+    await act(async () => { socket.receive(welcome); });
+    await waitFor(() => expect(gameHarness.createHost).toHaveBeenCalledTimes(2));
+    expect(gameHarness.createHost).toHaveBeenLastCalledWith(expect.objectContaining({ seed: 12345 }));
   });
 
   it("resumes only launch participants and passes a late room member through the game's join path", async () => {

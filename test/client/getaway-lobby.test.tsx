@@ -17,6 +17,24 @@ const socketHarness = vi.hoisted(() => {
   return { FakePartySocket, instances: [] as FakePartySocket[] };
 });
 
+describe("large-party lobby eligibility", () => {
+  it("offers Regatta alone and counts connected seats for launch", async () => {
+    storage.setItem("party.hostToken.EVEN", "host-secret");
+    render(<HostApp code="EVEN" />);
+    const socket = socketHarness.instances[0];
+    const state = { ...lobbyState(12), mode: "large", gameId: "regatta" };
+    const players = state.players.map((p) => p.seat === 11 ? { ...p, connected: false } : p);
+    await act(async () => {
+      socket.receive({ t: "welcome", you: { ...player(0), id: "host", seat: -1 }, state: { ...state, players } });
+    });
+    expect(screen.getByRole("button", { name: /Regatta\s*12–24 players/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Getaway/ })).toBeNull();
+    expect((screen.getByRole("button", { name: "Need 1 more player" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { socket.receive({ t: "state", state }); });
+    expect((screen.getByRole("button", { name: "Start round 1" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
 vi.mock("partysocket", () => ({ default: socketHarness.FakePartySocket }));
 vi.mock("qrcode", () => ({ default: { toCanvas: vi.fn() } }));
 
