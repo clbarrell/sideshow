@@ -1,10 +1,15 @@
 # Sideshow
 
-A projector-and-phones party game platform on Cloudflare. One Durable Object per
-room, up to 10 phones, and a game registry designed so the fourth game costs a
-weekend instead of a month.
+A projector-and-phones party game platform on Cloudflare. Each room has one
+Durable Object and keeps its join code, players, and standings across games.
 
-Ships with one game: **Backyard Circuit**, a shared-camera driving race.
+Choose **Standard** for the original catalogue and up to 10 phones, or
+**Large party** for up to 24. Large parties can launch **Regatta** with 12–24
+connected players. Four crews rotate through helm, row, and trim over three
+heats. The mode is set at room creation. The launch roster keeps its seats
+until the race ends, and arrivals during the race join the next round.
+If the projector loses its connection, Regatta restarts the race with the same
+crews and course after it reconnects.
 
 ## Run it
 
@@ -94,8 +99,9 @@ lobby ──launch──► playing ──game ends──► standings ──nex
 - **Standings** is home between games: the running leaderboard is the hero and
   the round that just finished is annotation on it (place, time, points gained).
   A strip along the bottom lists every round played and who won it.
-- **`state.history`** keeps a `RoundRecord` per round, so per-game breakdowns
-  and end-of-night summaries are already in the data.
+- The room keeps a `RoundRecord` per completed round, up to 100. Large-party
+  updates carry the latest result. The projector can open the full history in
+  standings.
 - **Reset scores** wipes the leaderboard without disturbing the room — same
   code, same seats, new tournament.
 - Everything persists in Durable Object storage, so a laptop refresh or a cold

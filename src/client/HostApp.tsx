@@ -3,8 +3,8 @@ import { MenuSound, type MenuCue } from "./menu-sound";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./host-menu.css";
 import { GAMES, GAME_LIST, playerCountLabel, supportsPlayerCount, type GameHost } from "./games/registry";
-import { hostToken, rememberHostedParty } from "./identity";
-import { leaderboard, MAX_PARTY_NAME_LENGTH, type Player, type RoomState } from "../shared/protocol";
+import { hostToken, rememberHostedParty, seatLabel } from "./identity";
+import { leaderboard, MAX_PARTY_NAME_LENGTH, PARTY_CAPACITY, type Player, type RoomState } from "../shared/protocol";
 import { useRoom } from "./useRoom";
 import { audioVolume, isAudioMuted, setAudioMuted, setAudioVolume, subscribeAudioMuted, subscribeAudioVolume, unlockAudio } from "./audio";
 
@@ -22,6 +22,7 @@ export function HostApp({ code }: { code: string }) {
   const playerIdsRef = useRef(new Set<string>());
   const playerConnectionsRef = useRef(new Map<string, boolean>());
   const [loading, setLoading] = useState(false);
+  const [gameLoadFailed, setGameLoadFailed] = useState(false);
   const [confirmingExit, setConfirmingExit] = useState(false);
   const [gameMenuOpen, setGameMenuOpen] = useState(false);
   const [joinCodeOpen, setJoinCodeOpen] = useState(false);
@@ -46,7 +47,7 @@ export function HostApp({ code }: { code: string }) {
   // Only a successful authenticated welcome makes this a resumable host. A
   // guessed or mistyped /h/CODE URL must not replace the last real party.
   useEffect(() => {
-    if (room.state) rememberHostedParty(code);
+    if (room.state) rememberHostedParty(code, room.state.mode);
   }, [code, room.state]);
 
   const sessionRef = useRef(0);
@@ -55,8 +56,13 @@ export function HostApp({ code }: { code: string }) {
     const entry = GAMES[gameId];
     if (!entry) return;
     setLoading(true);
-    const { createHost } = await entry.loadHost();
+    const module = await entry.loadHost().catch(() => null);
     if (session !== sessionRef.current) return;
+    if (!module) {
+      setLoading(false);
+      setGameLoadFailed(true);
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     fit(canvas);
@@ -74,28 +80,32 @@ export function HostApp({ code }: { code: string }) {
     const participants = participantIds
       ? players.filter((player) => participantIds.includes(player.id))
       : players;
-    const latePlayers = participantIds
+    const latePlayers = participantIds && state?.mode !== "large"
       ? players.filter((player) => !participantIds.includes(player.id))
       : [];
-    const game = createHost({
+    const game = module.createHost({
       players: participants,
       seed,
       width: canvas.width,
       height: canvas.height,
-      send: (d, to) => roomRef.current.sendGame(d, to),
+      send: (d, to) => {
+        if (state?.mode !== "large" || roomRef.current.authenticated) roomRef.current.sendGame(d, to);
+      },
     });
     gameRef.current = game;
     // A game decides what a mid-round arrival means. Last Marble keeps these
     // room members as spectators; Backyard Circuit preserves its existing
     // behavior of putting them on the track.
     for (const player of latePlayers) game.onJoin?.(player);
-    playerIdsRef.current = new Set(players.map((player) => player.id));
-    playerConnectionsRef.current = new Map(players.map((player) => [player.id, player.connected]));
+    const observed = state?.mode === "large" ? participants : players;
+    playerIdsRef.current = new Set(observed.map((player) => player.id));
+    playerConnectionsRef.current = new Map(observed.map((player) => [player.id, player.connected]));
     setLoading(false);
 
     let last = performance.now();
     const loop = (now: number) => {
       if (session !== sessionRef.current || gameRef.current !== game) return;
+      if (state?.mode === "large" && !roomRef.current.authenticated) return;
       const dt = Math.min((now - last) / 1000, 0.05);
       last = now;
 
@@ -119,6 +129,8 @@ export function HostApp({ code }: { code: string }) {
   }, []);
 
   const activeRound = room.state?.phase === "playing" ? room.state.activeRound : null;
+  const projectorReconnecting = Boolean(activeRound && room.state?.mode === "large" && !room.authenticated);
+  const runningRound = projectorReconnecting ? null : activeRound;
 
   // Effects run after the playing canvas commits. A welcome can therefore
   // recreate the deterministic round after a projector refresh without racing
@@ -130,12 +142,13 @@ export function HostApp({ code }: { code: string }) {
     gameRef.current = null;
     playerIdsRef.current = new Set();
     playerConnectionsRef.current = new Map();
-    if (!activeRound) {
+    setGameLoadFailed(false);
+    if (!runningRound) {
       setLoading(false);
       setConfirmingExit(false);
       return;
     }
-    void start(activeRound.gameId, activeRound.seed, session);
+    void start(runningRound.gameId, runningRound.seed, session);
     return () => {
       if (session !== sessionRef.current) return;
       sessionRef.current += 1;
@@ -145,14 +158,17 @@ export function HostApp({ code }: { code: string }) {
       playerIdsRef.current = new Set();
       playerConnectionsRef.current = new Map();
     };
-  }, [activeRound?.gameId, activeRound?.seed, start]);
+  }, [runningRound?.gameId, runningRound?.seed, start]);
 
   // Connection status can flicker during a phone reconnect; only actual seat
   // membership changes alter the running game's roster.
   useEffect(() => {
     const game = gameRef.current;
-    const players = room.state?.players;
-    if (!activeRound || !game || !players) return;
+    const state = room.state;
+    if (!runningRound || !game || !state) return;
+    const players = state.mode === "large"
+      ? state.players.filter((player) => runningRound.participantIds?.includes(player.id))
+      : state.players;
 
     const previous = playerIdsRef.current;
     const next = new Set(players.map((player) => player.id));
@@ -168,7 +184,7 @@ export function HostApp({ code }: { code: string }) {
     }
     playerIdsRef.current = next;
     playerConnectionsRef.current = new Map(players.map((player) => [player.id, player.connected]));
-  }, [activeRound?.gameId, activeRound?.seed, room.state?.players]);
+  }, [runningRound?.gameId, runningRound?.seed, room.state?.players]);
 
   const phase = room.state?.phase ?? "lobby";
 
@@ -243,16 +259,17 @@ export function HostApp({ code }: { code: string }) {
           />
         </label>
       )}
-      {phase === "standings" && (
-        <button type="button" className="sound-toggle" aria-pressed={!audioMuted}
-          onClick={() => { unlockAudio(); setAudioMuted(!audioMuted); }}>
-          <span aria-hidden="true">{audioMuted ? "🔇" : "🔊"}</span>
-          {audioMuted ? "Sound off" : "Sound on"}
-        </button>
-      )}
       {phase === "playing" && (
         <>
-          <canvas ref={canvasRef} className="stage" />
+          <canvas ref={canvasRef} className="stage" aria-label={activeRound?.gameId === "regatta" ? "Regatta shared race board" : undefined} />
+          {projectorReconnecting && <div className="regatta-projector-recovery" role="status">
+            <strong>Projector reconnecting</strong>
+            <span>The race restarts with the same crews when the connection returns.</span>
+          </div>}
+          {gameLoadFailed && <div className="regatta-projector-recovery" role="alert">
+            <strong>Couldn't load the game</strong>
+            <button className="start" type="button" onClick={() => window.location.reload()}>Reload projector</button>
+          </div>}
           <div className="host-game-controls">
             <button
               type="button"
@@ -285,6 +302,13 @@ export function HostApp({ code }: { code: string }) {
               </button>
               {gameMenuOpen && (
                 <div id="host-game-menu-list" className="host-game-menu-list" role="menu" aria-label="Game options">
+                  {activeRound?.gameId === "regatta" && <label className="regatta-game-volume">
+                    Volume
+                    <input type="range" min="0" max="1" step="0.05" value={volume} onChange={(event) => {
+                      unlockAudio();
+                      setAudioVolume(Number(event.currentTarget.value));
+                    }} />
+                  </label>}
                   <button
                     type="button"
                     role="menuitem"
@@ -335,7 +359,7 @@ export function HostApp({ code }: { code: string }) {
           ) : null}
         </>
       )}
-      {phase === "standings" && room.state && <Standings room={room} state={room.state} />}
+      {phase === "standings" && room.state && <Standings room={room} state={room.state} audioMuted={audioMuted} />}
       {phase === "lobby" && <Lobby room={room} code={code} state={room.state} playCue={playMenuCue} audioMuted={audioMuted} />}
       {loading && <p className="loading">Loading game…</p>}
     </main>
@@ -399,6 +423,7 @@ function Lobby({
   const join = `${window.location.origin}/j/${code}`;
   const players = state?.players ?? [];
   const picked = state?.gameId ?? null;
+  const large = state?.mode === "large";
   const [partyName, setPartyName] = useState(state?.partyName ?? "");
   const [editingPartyName, setEditingPartyName] = useState(false);
   const [pendingPartyName, setPendingPartyName] = useState<string | null>(null);
@@ -419,20 +444,23 @@ function Lobby({
   useEffect(() => {
     if (qr.current) {
       void QRCode.toCanvas(qr.current, join, {
-        width: 260,
-        margin: 1,
+        width: large ? 360 : 260,
+        margin: large ? 4 : 1,
         color: { dark: "#183D33", light: "#FFF8E9" },
       });
     }
-  }, [join]);
+  }, [join, large]);
 
-  const game = picked ? GAMES[picked]?.manifest : null;
-  const enough = game ? supportsPlayerCount(game, players.length) : false;
+  const games = GAME_LIST.filter((manifest) => Boolean(manifest.largeParty) === large);
+  const game = games.find((manifest) => manifest.id === picked);
   const round = (state?.round ?? 0) + 1;
   const connectedCount = players.filter((player) => player.connected).length;
+  const enough = game ? supportsPlayerCount(game, large ? connectedCount : players.length) : false;
+  const needed = game ? game.minPlayers - connectedCount : 0;
   const readyCount = players.filter((player) => player.connected && player.ready).length;
   const awayCount = players.length - connectedCount;
   const rankedPlayers = state ? leaderboard(state) : [];
+  if (large && !state?.history.length) rankedPlayers.sort((a, b) => a.player.seat - b.player.seat);
 
   const savePartyName = () => {
     const next = partyName.replace(/\s+/g, " ").trim().slice(0, MAX_PARTY_NAME_LENGTH);
@@ -446,13 +474,13 @@ function Lobby({
   };
 
   return (
-    <div className="lobby">
+    <div className={`lobby${large ? " lobby--large" : ""}`}>
       <header className="lobby-brand">
         <a className="lobby-brand__mark" href="/" aria-label="Sideshow home">
           Sideshow <i aria-hidden="true" />
         </a>
         <p>Game night, on the big screen</p>
-        <span>{state && state.round > 0 ? `Round ${round}` : "The clubhouse is open"}</span>
+        <span>{large ? `Large party · Round ${round}` : state && state.round > 0 ? `Round ${round}` : "The clubhouse is open"}</span>
       </header>
       <div className="lobby-join">
         {state?.partyName && !editingPartyName ? (
@@ -500,28 +528,29 @@ function Lobby({
           </form>
         )}
         <p className="lobby-lede">
-          {state && state.round > 0
+          {large ? "Scan to join" : state && state.round > 0
             ? "Same code all night. Phones stay open."
             : "Everyone open this on their phone"}
         </p>
         <p className="lobby-url">{join.replace(/^https?:\/\//, "")}</p>
-        <div className="code">
+        <div className="code" aria-label={large ? `Room code ${code.split("").join(" ")}` : undefined}>
           {code.split("").map((ch, i) => (
             <span key={i} className="code-tile">
               {ch}
             </span>
           ))}
         </div>
-        <canvas ref={qr} className="qr" />
+        <canvas ref={qr} className="qr" role={large ? "img" : undefined} aria-label={large ? "QR code to join this party" : undefined} />
       </div>
 
       <div className="lobby-right">
         <div className="seats-block">
           <div className="seats-head">
             <h2>{state && state.history.length > 0 ? "Party leaderboard" : "Players"}</h2>
-            {players.length > 0 && (
+            {(large || players.length > 0) && (
               <span className="ready-summary" aria-live="polite">
-                {readyCount}/{connectedCount} here ready
+                {large && `${connectedCount}/${PARTY_CAPACITY.large} joined · `}
+                {large ? `${readyCount} ready` : `${readyCount}/${connectedCount} here ready`}
                 {awayCount > 0 && ` · ${awayCount} away`}
               </span>
             )}
@@ -535,11 +564,12 @@ function Lobby({
                   key={p.id}
                   role="listitem"
                   className={`seat${p.ready && p.connected ? " is-ready" : ""}${p.connected ? "" : " is-away"}`}
-                  style={{ background: p.color }}
+                  style={large ? undefined : { background: p.color }}
                 >
-                  {isRanked && <span className="seat-rank">{place}</span>}
+                  {large && <span className="seat-number" style={{ borderColor: p.color }} aria-label={`Seat ${seatLabel(p.seat)}`}>{seatLabel(p.seat)}</span>}
+                  {isRanked && !large && <span className="seat-rank">{place}</span>}
                   <span className="seat-name">{p.name}</span>
-                  {isRanked && <b className="seat-points">{points}</b>}
+                  {isRanked && <b className="seat-points" aria-label={`${points} points, rank ${place}`}>{points}</b>}
                   {!p.connected ? (
                     <span className="seat-away">Away</span>
                   ) : p.ready ? (
@@ -561,7 +591,7 @@ function Lobby({
             </button>
           </div>
           <ul className="game-shelf" aria-label="Games">
-            {GAME_LIST.map((g) => (
+            {games.map((g) => (
               <li key={g.id}>
                 <button
                   type="button"
@@ -577,6 +607,13 @@ function Lobby({
                     room.send({ t: "pick", gameId: g.id });
                   }}
                 >
+                  {g.id === "regatta" && (
+                    <svg className="regatta-sail" viewBox="0 0 48 48" aria-hidden="true">
+                      <path d="M24 6v23H9z" fill="currentColor" />
+                      <path d="m28 11 11 18H28z" fill="currentColor" opacity=".63" />
+                      <path d="m6 34 7 7h20l9-7z" fill="currentColor" />
+                    </svg>
+                  )}
                   <span className="game-name">{g.name}</span>
                   <span className="game-players">{playerCountLabel(g)}</span>
                 </button>
@@ -587,13 +624,15 @@ function Lobby({
             {game ? (
               <>
                 <div>
-                  <h3>{game.name}</h3>
+                  {!large && <h3>{game.name}</h3>}
                   <p>{game.tagline}</p>
                 </div>
                 <p className="game-preview-controls">{game.controls}</p>
               </>
             ) : (
-              <p>Pick a game to preview it.</p>
+              <p>{large && connectedCount < (games[0]?.minPlayers ?? 0)
+                ? `Regatta needs ${games[0].minPlayers - connectedCount} more to race.`
+                : "Pick a game to preview it."}</p>
             )}
           </div>
         </div>
@@ -610,7 +649,9 @@ function Lobby({
           <span>{!game
             ? "Pick a game"
             : !enough
-              ? game.playerCounts?.length
+              ? large && needed > 0
+                ? `Need ${needed} more ${needed === 1 ? "player" : "players"}`
+                : game.playerCounts?.length
                 ? `Need ${playerCountLabel(game)}`
                 : `Need ${game.minPlayers} ${game.minPlayers === 1 ? "player" : "players"}`
               : `Start round ${round}`}
@@ -638,7 +679,15 @@ function RoundArrow() {
  * the running leaderboard is the hero and the round that just finished is the
  * annotation on it.
  */
-function Standings({ room, state }: { room: ReturnType<typeof useRoom>; state: RoomState }) {
+function Standings({ room, state, audioMuted }: { room: ReturnType<typeof useRoom>; state: RoomState; audioMuted: boolean }) {
+  const large = state.mode === "large";
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const roundCount = state.historyCount ?? state.history.length;
+  const fullHistory = room.history ?? (roundCount <= state.history.length ? state.history : null);
+  const { authenticated, send } = room;
+  useEffect(() => {
+    if (large && historyOpen && authenticated && !fullHistory) send({ t: "getHistory" });
+  }, [large, authenticated, historyOpen, fullHistory, send]);
   const board = leaderboard(state);
   const leaders = board.filter(({ place }) => place === 1);
   const lastRound = state.history[state.history.length - 1];
@@ -646,48 +695,70 @@ function Standings({ room, state }: { room: ReturnType<typeof useRoom>; state: R
   const top = board[0]?.points || 1;
 
   return (
-    <div className="standings">
+    <div className={`standings${large ? " standings--large" : ""}`}>
       <header className="standings-head">
         <div>
           {state.partyName && <span className="standings-party-name">{state.partyName}</span>}
           <h2>Party standings</h2>
           <p>
-            After {state.history.length} {state.history.length === 1 ? "round" : "rounds"}
+            After {roundCount} {roundCount === 1 ? "round" : "rounds"}
             {lastRound ? ` · just played ${lastRound.gameName}` : ""}
           </p>
         </div>
         {leaders[0] && (
-          <div className="leader-callout" style={{ borderColor: leaders.length === 1 ? leaders[0].player.color : "#F6EFE2" }}>
+          <div className="leader-callout" style={large ? undefined : { borderColor: leaders.length === 1 ? leaders[0].player.color : "#F6EFE2" }}>
             <span>★ {leaders.length === 1 ? "Current leader" : "Tied leaders"}</span>
-            <strong style={{ color: leaders.length === 1 ? leaders[0].player.color : "#F6EFE2" }}>
-              {leaders.length === 1 ? leaders[0].player.name : `${leaders.length} players tied`}
+            <strong style={large ? undefined : { color: leaders.length === 1 ? leaders[0].player.color : "#F6EFE2" }}>
+              {leaders.length === 1 ? `${large ? `${seatLabel(leaders[0].player.seat)} · ` : ""}${leaders[0].player.name}` : `${leaders.length} players tied`}
             </strong>
             <b>{leaders[0].points} pts{leaders.length > 1 ? " each" : ""}</b>
           </div>
         )}
+        <button type="button" className="sound-toggle" aria-pressed={!audioMuted}
+          onClick={() => { unlockAudio(); setAudioMuted(!audioMuted); }}>
+          <span aria-hidden="true">{audioMuted ? "🔇" : "🔊"}</span>
+          {audioMuted ? "Sound off" : "Sound on"}
+        </button>
       </header>
 
-      <ol className="board">
+      {large && <div className="large-board-key" aria-hidden="true">
+        {[0, 1, 2].map((column) => (
+          <div key={column}>
+            <span>Rank</span><span>Seat</span><span>Player</span><span>Last round</span><span>Total</span>
+          </div>
+        ))}
+      </div>}
+      <ol className="board" aria-label="Party leaderboard">
         {board.map(({ player, points, place }) => {
           const r = gained.get(player.id);
           return (
             <li key={player.id} className={place === 1 ? "is-lead" : ""}>
-              <span className="place">{place}</span>
-              <span className="who" style={{ color: player.color }}>
+              <span className="place" aria-label={`Rank ${place}`}>{place}</span>
+              {large && <span className="seat-number" style={{ borderColor: player.color }} aria-label={`Seat ${seatLabel(player.seat)}`}>{seatLabel(player.seat)}</span>}
+              <span className="who" style={large ? undefined : { color: player.color }}>
                 {player.name}
               </span>
-              <span className="bar">
-                <i style={{ width: `${(points / top) * 100}%`, background: player.color }} />
-              </span>
-              <span className="detail">{r ? `${ordinal(r.place)} · ${r.detail ?? ""}` : "sat out"}</span>
-              <span className="gain">{r ? `+${r.score}` : ""}</span>
-              <span className="pts">{points}</span>
+              {large ? (
+                <span className="large-board-round" title={r?.detail}>
+                  {r ? <>
+                    <span className="detail" aria-label={`Placed ${ordinal(r.place)} last round`}>{ordinal(r.place)}</span>
+                    <span className="gain" aria-label={`${r.score} points last round`}>{r.score >= 0 ? `+${r.score}` : r.score}</span>
+                  </> : <span className="detail" aria-label="Sat out last round">—</span>}
+                </span>
+              ) : <>
+                <span className="bar">
+                  <i style={{ width: `${(points / top) * 100}%`, background: player.color }} />
+                </span>
+                <span className="detail">{r ? `${ordinal(r.place)} · ${r.detail ?? ""}` : "sat out"}</span>
+                <span className="gain">{r ? (r.score >= 0 ? `+${r.score}` : r.score) : ""}</span>
+              </>}
+              <span className="pts">{points}{large && <small> pts</small>}</span>
             </li>
           );
         })}
       </ol>
 
-      <RoundStrip state={state} />
+      {!large && <RoundStrip state={state} />}
 
       <div className="standings-actions">
         <button className="start" onClick={() => room.send({ t: "backToLobby" })}>
@@ -696,20 +767,26 @@ function Standings({ room, state }: { room: ReturnType<typeof useRoom>; state: R
         <button className="ghost" onClick={() => room.send({ t: "resetParty" })}>
           Reset scores
         </button>
+        {large && roundCount > 0 && <details className="large-history" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
+          <summary className="ghost">Round history</summary>
+          {fullHistory ? <RoundStrip state={state} history={fullHistory} /> : (
+            <section className="round-history" aria-live="polite">Loading round history…</section>
+          )}
+        </details>}
       </div>
     </div>
   );
 }
 
 /** Every round tonight, so people can argue about round two. */
-function RoundStrip({ state }: { state: RoomState }) {
+function RoundStrip({ state, history = state.history }: { state: RoomState; history?: RoomState["history"] }) {
   const byId = new Map(state.players.map((p) => [p.id, p]));
-  if (state.history.length === 0) return null;
+  if (history.length === 0) return null;
   return (
     <section className="round-history" aria-label="Round history">
       <h3>Round history</h3>
       <div className="strip">
-        {state.history.map((h) => {
+        {history.map((h) => {
           const winners = h.results.filter((r) => r.place === 1).map((result) => byId.get(result.id)).filter((player): player is Player => Boolean(player));
           return (
             <span key={h.round} className="strip-round">
@@ -717,7 +794,7 @@ function RoundStrip({ state }: { state: RoomState }) {
               <span>{h.gameName}</span>
               {winners.length > 0 && (
                 <i style={{ color: winners.length === 1 ? winners[0].color : undefined }}>
-                  {winners.map((player) => player.name).join(" + ")}
+                  {winners.map((player) => state.mode === "large" ? `${seatLabel(player.seat)} ${player.name}` : player.name).join(" + ")}
                 </i>
               )}
             </span>

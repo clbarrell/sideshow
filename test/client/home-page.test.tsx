@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HomePage } from "../../src/client/HomePage";
-import { hostToken, lastHostedParty } from "../../src/client/identity";
+import { hostedPartyMode, hostToken, lastHostedParty } from "../../src/client/identity";
 
 const stored = new Map<string, string>();
 const memoryStorage: Storage = {
@@ -60,6 +60,26 @@ describe("clubhouse home page", () => {
 
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn't start a party. Try again.");
     expect(screen.getByRole("button", { name: "Start a new party" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("creates a large party only when the host selects it", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ code: "BIG7", hostToken: "host-token" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<HomePage navigateParty={vi.fn()} />);
+
+    expect((screen.getByRole("radio", { name: /standard/i }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: /large party/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Start a new party" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "large" }),
+    }));
+    await waitFor(() => expect(hostedPartyMode("BIG7")).toBe("large"));
   });
 
   it("only resumes parties whose host token exists on this device", () => {

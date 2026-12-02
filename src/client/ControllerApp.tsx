@@ -1,8 +1,9 @@
-import { type ComponentType, useEffect, useState } from "react";
+import { type ComponentType, type CSSProperties, useEffect, useState } from "react";
 import { GAMES, type ControllerProps } from "./games/registry";
-import { savedName, saveName } from "./identity";
-import { leaderboard, seatColorName } from "../shared/protocol";
+import { savedName, saveName, seatLabel } from "./identity";
+import { leaderboard, PARTY_CAPACITY, seatColorName } from "../shared/protocol";
 import { useRoom } from "./useRoom";
+import "./large-party-phone.css";
 
 /**
  * The phone opens `/j/CODE` once and stays there all night. It never navigates
@@ -13,6 +14,7 @@ export function ControllerApp({ code }: { code: string }) {
   const [name, setName] = useState(savedName);
   const [entered, setEntered] = useState(() => Boolean(savedName()));
   const [Pad, setPad] = useState<ComponentType<ControllerProps> | null>(null);
+  const [padLoadFailed, setPadLoadFailed] = useState(false);
   const [last, setLast] = useState<unknown>(null);
 
   const room = useRoom({
@@ -22,7 +24,11 @@ export function ControllerApp({ code }: { code: string }) {
     onGame: (_from, d) => setLast(d),
   });
 
-  const activeRound = room.state?.phase === "playing" ? room.state.activeRound : null;
+  const large = room.state?.mode === "large";
+  const playing = room.state?.phase === "playing";
+  const round = playing ? room.state?.activeRound : null;
+  const waitingForRound = large && playing && !round?.participantIds?.includes(room.you?.id ?? "");
+  const activeRound = waitingForRound ? null : round;
 
   // The active-round descriptor comes with a welcome too, so a reload gets
   // the same controls as a phone that saw the original launch broadcast.
@@ -30,12 +36,15 @@ export function ControllerApp({ code }: { code: string }) {
     let cancelled = false;
     setLast(null);
     setPad(null);
+    setPadLoadFailed(false);
     if (!activeRound) return;
 
     const entry = GAMES[activeRound.gameId];
     if (!entry) return;
     void entry.loadController().then((mod) => {
       if (!cancelled) setPad(() => mod.default);
+    }).catch(() => {
+      if (!cancelled) setPadLoadFailed(true);
     });
     return () => {
       cancelled = true;
@@ -132,24 +141,40 @@ export function ControllerApp({ code }: { code: string }) {
 
   const { state, you } = room;
 
+  if (activeRound && padLoadFailed) return (
+    <Card>
+      <p>Couldn't load the controls. Your seat is still saved.</p>
+      <button type="button" className="pad-button" onClick={() => window.location.reload()}>Reload controls</button>
+    </Card>
+  );
+
   if (state.phase === "playing" && activeRound && Pad) {
-    return <Pad key={`${activeRound.gameId}:${activeRound.seed}`} you={you} send={room.sendGame} last={last} connected={room.connected} />;
+    return <Pad key={`${activeRound.gameId}:${activeRound.seed}`} you={you} send={room.sendGame} last={last} connected={large ? room.authenticated : room.connected} />;
   }
 
   const me = state.players.find((p) => p.id === you.id);
   const mine = leaderboard(state).find((r) => r.player.id === you.id);
-  const played = state.history.length;
+  const played = state.historyCount ?? state.history.length;
+  const lastResult = state.history.at(-1)?.results.find((r) => r.id === you.id);
   const colorName = seatColorName(you.color);
 
   return (
-    <div className="pad pad-wait" style={{ background: you.color }}>
-      <div>
+    <div className={`pad pad-wait${large ? " large-party-phone" : ""}`} style={large ? { "--seat-color": you.color } as CSSProperties : { background: you.color }}>
+      <div className={large ? "seat-ticket" : undefined}>
         <p className="pad-party-name">
-          <span>{state.partyName || "Party"}</span>
+          <span>{state.partyName || (large ? "Large party" : "Party")}</span>
           <span>Code {code}</span>
         </p>
-        <p className="pad-name">{you.name}</p>
-        {colorName && (
+        {large ? (
+          <div className="seat-ticket__identity">
+            <div className="seat-ticket__number"><span>Seat</span><b>{seatLabel(you.seat)}</b></div>
+            <div>
+              <p className="pad-name">{you.name}</p>
+              <p className="seat-ticket__count">{state.players.filter((p) => p.connected).length}/{PARTY_CAPACITY.large} joined</p>
+            </div>
+          </div>
+        ) : <p className="pad-name">{you.name}</p>}
+        {!large && colorName && (
           <p className="pad-you-are">
             <svg className="pad-you-are-arrow" viewBox="0 0 40 34" aria-hidden="true">
               <path d="M34 30 C 18 30, 8 22, 9 5" />
@@ -158,8 +183,11 @@ export function ControllerApp({ code }: { code: string }) {
             <span>you&rsquo;re {colorName}!</span>
           </p>
         )}
+        {waitingForRound && <h1 className="pad-next-round">Next round</h1>}
         <p className="pad-note">
-          {state.phase === "standings"
+          {waitingForRound
+            ? "Your seat is saved. Watch the race on the big screen and play in the next round."
+            : state.phase === "standings"
             ? "Round over. Look up."
             : state.phase === "playing"
               ? "Loading controls…"
@@ -169,6 +197,7 @@ export function ControllerApp({ code }: { code: string }) {
 
       {played > 0 && mine && (
         <div className="pad-score">
+          {large && <h2 className="seat-ticket__score-title">Party standings</h2>}
           <span className="pad-score-place">{ordinal(mine.place)}</span>
           <span className="pad-score-pts">
             {mine.points} {mine.points === 1 ? "point" : "points"}
@@ -176,17 +205,20 @@ export function ControllerApp({ code }: { code: string }) {
           <span className="pad-score-sub">
             after {played} {played === 1 ? "round" : "rounds"}
           </span>
+          {large && state.phase === "standings" && lastResult && (
+            <span className="pad-score-sub">{lastResult.detail ?? ordinal(lastResult.place)} · +{lastResult.score} this round</span>
+          )}
         </div>
       )}
 
-      <button
+      {(!large || state.phase === "lobby") && <button
         className={`pad-button ready-button${me?.ready ? " is-on" : ""}`}
         aria-pressed={Boolean(me?.ready)}
         onClick={() => room.send({ t: "ready", ready: !me?.ready })}
       >
         <strong>{me?.ready ? "✓ You're ready" : "Ready up"}</strong>
         <span>{me?.ready ? "Tap to change your mind" : "Tell the host you're good to go"}</span>
-      </button>
+      </button>}
     </div>
   );
 }

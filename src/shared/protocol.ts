@@ -3,6 +3,13 @@
 
 export type Role = "host" | "controller";
 
+export type PartyMode = "standard" | "large";
+
+export const PARTY_CAPACITY: Record<PartyMode, number> = {
+  standard: 10,
+  large: 24,
+};
+
 /**
  * A party moves lobby -> playing -> standings -> lobby all night on one room
  * code. Games are swapped inside this cycle; the URL never changes.
@@ -12,7 +19,7 @@ export type Phase = "lobby" | "playing" | "standings";
 export interface Player {
   id: string;
   name: string;
-  seat: number; // 0-9, stable while held; a returning archived player may move
+  seat: number; // 0-23, stable while held; a returning archived player may move
   color: string; // identity across shell + game + phone background
   connected: boolean;
   ready: boolean;
@@ -47,6 +54,8 @@ export interface ActiveRound {
 
 export interface RoomState {
   code: string;
+  /** Immutable room capacity/catalogue choice. Legacy rooms migrate to standard. */
+  mode: PartyMode;
   /** Host-controlled display name for this party; empty means unnamed. */
   partyName: string;
   phase: Phase;
@@ -56,8 +65,10 @@ export interface RoomState {
   players: Player[];
   /** Cumulative party score. The leaderboard is derived from this. */
   totals: Record<string, number>;
-  /** Every round played tonight, newest last. */
+  /** Newest last. Large-party wire snapshots include only the latest round. */
   history: RoundRecord[];
+  /** Total retained rounds when a snapshot omits older records. */
+  historyCount?: number;
   round: number;
   startedAt: number;
 }
@@ -73,17 +84,22 @@ export type ClientMsg =
   | { t: "roundOver"; results: RoundResult[]; gameName: string } // host only
   | { t: "backToLobby" } // host only
   | { t: "resetParty" } // host only
+  | { t: "getHistory" } // large-party host, on demand
   | { t: "g"; to?: string; d: unknown };
 
 export type ServerMsg =
   | { t: "welcome"; you: Player; state: RoomState }
   | { t: "state"; state: RoomState }
+  | { t: "history"; history: RoundRecord[] }
   | { t: "launch"; gameId: string; seed: number }
   | { t: "g"; from: string; d: unknown }
   | { t: "waiting"; message: string }
   | { t: "error"; message: string };
 
 export const MAX_PLAYERS = 10;
+
+/** Largest roster accepted by the wire parser; room mode applies the real cap. */
+export const MAX_PARTY_PLAYERS = PARTY_CAPACITY.large;
 
 /** Maximum stored length of the host-controlled party name. */
 export const MAX_PARTY_NAME_LENGTH = 48;

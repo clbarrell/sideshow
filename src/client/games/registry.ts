@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { Player, RoundResult } from "../../shared/protocol";
+import { REGATTA } from "../../shared/catalogue";
 import { manifest as kart } from "./kart/manifest";
 import { manifest as lastMarble } from "./last-marble/manifest";
 import { manifest as joust } from "./joust/manifest";
@@ -19,6 +20,7 @@ export interface GameManifest {
   maxPlayers: number;
   /** Optional exact roster sizes for games that require balanced team shapes. */
   playerCounts?: readonly number[];
+  largeParty?: true;
   /** Shown on the lobby card so people know what their thumbs are in for. */
   controls: string;
 }
@@ -130,6 +132,11 @@ export const GAMES: Record<string, GameEntry> = {
     manifest: borderline,
     loadHost: () => import("./borderline/host"),
     loadController: () => import("./borderline/controller"),
+  },
+  regatta: {
+    manifest: REGATTA,
+    loadHost: () => import("./regatta/host"),
+    loadController: () => import("./regatta/controller"),
   },
 };
 

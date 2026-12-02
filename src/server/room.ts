@@ -3,16 +3,19 @@ import {
   GRACE_MS,
   MAX_HISTORY,
   MAX_MESSAGE_BYTES,
+  MAX_PARTY_PLAYERS,
   MAX_PARTY_NAME_LENGTH,
-  MAX_PLAYERS,
+  PARTY_CAPACITY,
   PARTY_TTL_MS,
   SEAT_COLORS,
   type ClientMsg,
+  type PartyMode,
   type Player,
   type RoomState,
   type RoundResult,
   type ServerMsg,
 } from "../shared/protocol";
+import { largePartyGame } from "../shared/catalogue";
 
 interface ConnState {
   role: "pending" | "host" | "controller";
@@ -37,7 +40,7 @@ interface RateState {
   at: number;
 }
 
-const MAX_CONNECTIONS = 32;
+const MAX_CONNECTIONS: Record<PartyMode, number> = { standard: 32, large: 64 };
 const HELLO_TIMEOUT_MS = 10_000;
 // Kart controllers intentionally coalesce at 20 Hz. Keep a little per-phone
 // headroom, then size the room ceiling to the sum of ten phones plus the host.
@@ -94,7 +97,8 @@ export class Room extends Server<Env> {
     if (hostTokenHash) this.hostTokenHash = hostTokenHash;
     const migratedExpiry = !expiresAt;
     if (expiresAt) this.expiresAt = expiresAt;
-    let migratedState = this.state.activeRound === undefined || typeof this.state.partyName !== "string";
+    let migratedState = this.state.activeRound === undefined || typeof this.state.partyName !== "string" || !validMode(this.state.mode);
+    this.state.mode = validMode(this.state.mode) ? this.state.mode : "standard";
     this.state.activeRound ??= null;
     if (this.state.activeRound && Object.hasOwn(this.state.activeRound, "participantIds")) {
       const participantIds = (this.state.activeRound as { participantIds?: unknown }).participantIds;
@@ -137,7 +141,7 @@ export class Room extends Server<Env> {
   }
 
   /** Atomically reserve a fresh named room before its first socket connects. */
-  async provision(hostTokenHash: ArrayBuffer): Promise<boolean> {
+  async provision(hostTokenHash: ArrayBuffer, mode: PartyMode = "standard"): Promise<boolean> {
     const [existingToken, existingState] = await Promise.all([
       this.ctx.storage.get("hostTokenHash"),
       this.ctx.storage.get("state"),
@@ -145,8 +149,9 @@ export class Room extends Server<Env> {
     if (existingToken || existingState) return false;
 
     this.hostTokenHash = hostTokenHash;
+    this.state = freshState(mode, this.name);
     this.expiresAt = Date.now() + PARTY_TTL_MS;
-    await this.ctx.storage.put({ hostTokenHash, expiresAt: this.expiresAt });
+    await this.ctx.storage.put({ hostTokenHash, state: this.state, expiresAt: this.expiresAt });
     await this.ctx.storage.setAlarm(this.expiresAt);
     return true;
   }
@@ -187,8 +192,15 @@ export class Room extends Server<Env> {
     conn.send(JSON.stringify(msg));
   }
 
+  private wireState(): RoomState {
+    const state = this.state;
+    return state.mode === "large"
+      ? { ...state, history: state.history.slice(-1), historyCount: state.history.length }
+      : state;
+  }
+
   private pushState() {
-    this.broadcastCurrent(JSON.stringify({ t: "state", state: this.state } satisfies ServerMsg));
+    this.broadcastCurrent(JSON.stringify({ t: "state", state: this.wireState() } satisfies ServerMsg));
   }
 
   private broadcastCurrent(message: string) {
@@ -220,7 +232,7 @@ export class Room extends Server<Env> {
         existing.close(1008, "Hello timed out");
       }
     }
-    if ([...this.getConnections()].length > MAX_CONNECTIONS) {
+    if ([...this.getConnections()].length > MAX_CONNECTIONS[this.state.mode]) {
       conn.setState({ role: "pending", playerId: null, superseded: true, connectedAt: now });
       conn.close(1013, "Room connection limit reached");
       return;
@@ -286,6 +298,9 @@ export class Room extends Server<Env> {
 
       case "pick": {
         if (!this.isCurrentHost(conn, cs)) return;
+        if (this.state.mode === "large" && this.state.phase !== "lobby") return this.pushState();
+        const largeGame = largePartyGame(msg.gameId);
+        if ((this.state.mode === "large" && !largeGame) || (this.state.mode === "standard" && largeGame)) return this.pushState();
         if (this.state.gameId === msg.gameId) return;
         this.state.gameId = msg.gameId;
         await this.save();
@@ -294,13 +309,18 @@ export class Room extends Server<Env> {
 
       case "launch": {
         if (!this.isCurrentHost(conn, cs) || !this.state.gameId || this.state.phase === "playing") return;
+        const largeGame = this.state.mode === "large" ? largePartyGame(this.state.gameId) : undefined;
+        const connected = this.state.players.filter((player) => player.connected).sort((a, b) => a.seat - b.seat);
+        if (this.state.mode === "large" && (this.state.phase !== "lobby" || !largeGame || connected.length < largeGame.minPlayers || connected.length > largeGame.maxPlayers)) {
+          return this.pushState();
+        }
         const seed = Math.floor(Math.random() * 2 ** 31);
         this.state.phase = "playing";
         this.state.round += 1;
         this.state.activeRound = {
           gameId: this.state.gameId,
           seed,
-          participantIds: this.state.players.map((player) => player.id),
+          participantIds: (this.state.mode === "large" ? connected : this.state.players).map((player) => player.id),
         };
         for (const p of this.state.players) p.ready = false;
         await this.save();
@@ -331,6 +351,10 @@ export class Room extends Server<Env> {
         for (const r of results) {
           this.state.totals[r.id] = roundToHundredths((this.state.totals[r.id] ?? 0) + r.score);
         }
+        if (this.state.mode === "large") {
+          this.reclaimSeats();
+          this.admitWaiters();
+        }
         await this.save();
         return this.pushState();
       }
@@ -341,6 +365,10 @@ export class Room extends Server<Env> {
         if (this.state.phase === "playing") this.state.round = Math.max(0, this.state.round - 1);
         this.state.phase = "lobby";
         this.state.activeRound = null;
+        if (this.state.mode === "large") {
+          this.reclaimSeats();
+          this.admitWaiters();
+        }
         await this.save();
         return this.pushState();
       }
@@ -355,27 +383,41 @@ export class Room extends Server<Env> {
         this.state.phase = "lobby";
         this.state.activeRound = null;
         this.state.startedAt = Date.now();
+        if (this.state.mode === "large") {
+          this.reclaimSeats();
+          this.admitWaiters();
+        }
         await this.save();
         return this.pushState();
       }
+
+      case "getHistory":
+        if (this.state.mode === "large" && this.state.phase === "standings") {
+          this.send(conn, { t: "history", history: this.state.history });
+        }
+        return;
 
       case "g": {
         // Opaque game traffic. The shell never inspects `d`.
         if (cs.role === "controller") {
           const player = this.currentPlayer(conn, cs);
           if (!player || this.state.phase !== "playing") return;
+          if (this.state.mode === "large" && !this.state.activeRound?.participantIds?.includes(player.id)) return;
           const host = this.host();
           if (host) this.send(host, { t: "g", from: player.id, d: msg.d });
           return;
         }
         if (!this.isCurrentHost(conn, cs)) return;
         if (msg.to && !this.player(msg.to)) return this.reject(conn, 1008, "Invalid recipient");
+        const roundParticipants = this.state.mode === "large" ? this.protectedParticipantIds() : null;
+        if (msg.to && roundParticipants && !roundParticipants.has(msg.to)) return;
         const out = JSON.stringify({ t: "g", from: "host", d: msg.d } satisfies ServerMsg);
         if (msg.to) {
           this.connFor(msg.to)?.send(out);
         } else {
           for (const c of this.getConnections<ConnState>()) {
-            if (this.isCurrent(c) && c.state?.role === "controller" && c.state.playerId) c.send(out);
+            if (this.isCurrent(c) && c.state?.role === "controller" && c.state.playerId &&
+              (!roundParticipants || roundParticipants.has(c.state.playerId))) c.send(out);
           }
         }
         return;
@@ -398,7 +440,7 @@ export class Room extends Server<Env> {
       }
       this.activate(conn, { role: "host", playerId: null, superseded: false, connectedAt: conn.state?.connectedAt ?? Date.now() });
       await this.save();
-      this.send(conn, { t: "welcome", you: hostStub(), state: this.state });
+      this.send(conn, { t: "welcome", you: hostStub(), state: this.wireState() });
       return this.pushState();
     }
 
@@ -422,7 +464,7 @@ export class Room extends Server<Env> {
     }
 
     if (!player) {
-      if (this.state.players.length >= MAX_PLAYERS) {
+      if (this.state.players.length >= this.capacity()) {
         if (key && archived) {
           this.wait(conn, archived, key, msg.name);
           await this.save();
@@ -457,7 +499,7 @@ export class Room extends Server<Env> {
     this.activate(conn, { role: "controller", playerId: player.id, superseded: false, connectedAt: conn.state?.connectedAt ?? Date.now() });
     await this.save();
 
-    this.send(conn, { t: "welcome", you: player, state: this.state });
+    this.send(conn, { t: "welcome", you: player, state: this.wireState() });
     this.pushState();
   }
 
@@ -480,9 +522,10 @@ export class Room extends Server<Env> {
    * a seat only actually matters when someone new is trying to sit down.
    */
   private reclaimSeats(): boolean {
-    if (this.state.players.length < MAX_PLAYERS) return false;
+    if (this.state.players.length < this.capacity()) return false;
     const now = Date.now();
-    const expired = this.state.players.filter((p) => !p.connected && p.awayAt && now - p.awayAt >= GRACE_MS);
+    const protectedIds = this.protectedParticipantIds();
+    const expired = this.state.players.filter((p) => !protectedIds.has(p.id) && !p.connected && p.awayAt && now - p.awayAt >= GRACE_MS);
     if (expired.length === 0) return false;
     const expiredIds = new Set(expired.map((p) => p.id));
     for (const p of expired) {
@@ -542,7 +585,7 @@ export class Room extends Server<Env> {
   private admitWaiters(): boolean {
     let changed = false;
     for (const conn of this.waiters()) {
-      if (this.state.players.length >= MAX_PLAYERS) break;
+      if (this.state.players.length >= this.capacity()) break;
       const waiting = conn.state?.waiting;
       if (!waiting) continue;
       const archived = this.archived[waiting.playerId];
@@ -550,7 +593,7 @@ export class Room extends Server<Env> {
       const player = this.restore(archived);
       if (waiting.name) player.name = clean(waiting.name) || player.name;
       this.activate(conn, { role: "controller", playerId: player.id, superseded: false, connectedAt: conn.state?.connectedAt ?? Date.now() });
-      this.send(conn, { t: "welcome", you: player, state: this.state });
+      this.send(conn, { t: "welcome", you: player, state: this.wireState() });
       changed = true;
     }
     return changed;
@@ -565,8 +608,9 @@ export class Room extends Server<Env> {
   private nextAlarmAt(exclude?: Connection<ConnState>): number {
     if (![...this.waiters()].some((conn) => conn !== exclude)) return this.expiresAt;
     let earliest = this.expiresAt;
+    const protectedIds = this.protectedParticipantIds();
     for (const player of this.state.players) {
-      if (!player.connected && player.awayAt) earliest = Math.min(earliest, player.awayAt + GRACE_MS);
+      if (!protectedIds.has(player.id) && !player.connected && player.awayAt) earliest = Math.min(earliest, player.awayAt + GRACE_MS);
     }
     return earliest;
   }
@@ -600,18 +644,32 @@ export class Room extends Server<Env> {
   private freeSeat(preferred?: number): number {
     const taken = new Set(this.state.players.map((p) => p.seat));
     if (preferred !== undefined && !taken.has(preferred)) return preferred;
-    for (let i = 0; i < MAX_PLAYERS; i++) if (!taken.has(i)) return i;
+    for (let i = 0; i < this.capacity(); i++) if (!taken.has(i)) return i;
     return this.state.players.length;
   }
 
   private validResults(results: RoundResult[]): boolean {
+    const participants = this.state.mode === "large" ? this.state.activeRound?.participantIds : undefined;
+    const resultLimit = participants?.length ?? this.capacity();
+    if (results.length > resultLimit || results.some((result) => result.place > resultLimit)) return false;
     const known = new Set(this.state.players.map((player) => player.id));
     const seen = new Set<string>();
-    return results.every((result) => {
+    const uniqueKnown = results.every((result) => {
       if (!known.has(result.id) || seen.has(result.id)) return false;
       seen.add(result.id);
       return true;
     });
+    if (!uniqueKnown || this.state.mode !== "large") return uniqueKnown;
+    return Boolean(participants && results.length === participants.length && participants.every((id) => seen.has(id)));
+  }
+
+  private capacity() {
+    return PARTY_CAPACITY[this.state.mode];
+  }
+
+  private protectedParticipantIds(): Set<string> {
+    if (this.state.mode !== "large" || this.state.phase !== "playing") return new Set();
+    return new Set(this.state.activeRound?.participantIds ?? []);
   }
 
   /** Reject role-confused traffic before it can consume the durable write budget. */
@@ -628,6 +686,7 @@ export class Room extends Server<Env> {
       case "roundOver":
       case "backToLobby":
       case "resetParty":
+      case "getHistory":
         return this.isCurrentHost(conn, state);
       case "g":
         return this.isCurrentHost(conn, state) || this.currentPlayer(conn, state) !== null;
@@ -685,9 +744,10 @@ export class Room extends Server<Env> {
   }
 }
 
-function freshState(): RoomState {
+function freshState(mode: PartyMode = "standard", code = ""): RoomState {
   return {
-    code: "",
+    code,
+    mode,
     partyName: "",
     phase: "lobby",
     gameId: null,
@@ -745,9 +805,10 @@ function parseClientMsg(raw: string): ClientMsg | null {
     case "launch":
     case "backToLobby":
     case "resetParty":
+    case "getHistory":
       return only(value, "t") ? { t: value.t } : null;
     case "roundOver":
-      return only(value, "t", "results", "gameName") && short(value.gameName, 64) && Array.isArray(value.results) && value.results.length <= MAX_PLAYERS && value.results.every(roundResult)
+      return only(value, "t", "results", "gameName") && short(value.gameName, 64) && Array.isArray(value.results) && value.results.length <= MAX_PARTY_PLAYERS && value.results.every(roundResult)
         ? { t: "roundOver", results: value.results, gameName: value.gameName }
         : null;
     case "g":
@@ -766,7 +827,7 @@ function roundResult(value: unknown): value is RoundResult {
       short(value.id, 64) &&
       Number.isInteger(value.place) &&
       (value.place as number) >= 1 &&
-      (value.place as number) <= MAX_PLAYERS &&
+      (value.place as number) <= MAX_PARTY_PLAYERS &&
       hundredths(value.score) &&
       (value.score as number) >= -10_000 &&
       (value.score as number) <= 10_000 &&
@@ -785,14 +846,14 @@ function roundToHundredths(value: number) {
 function validParticipantIds(value: unknown): value is string[] {
   return Boolean(
     Array.isArray(value) &&
-      value.length <= MAX_PLAYERS &&
+      value.length <= MAX_PARTY_PLAYERS &&
       value.every((id) => short(id, 64)) &&
       new Set(value).size === value.length,
   );
 }
 
 function isWrite(msg: ClientMsg): boolean {
-  return msg.t !== "g";
+  return msg.t !== "g" && msg.t !== "getHistory";
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -810,6 +871,10 @@ function short(value: unknown, max: number): value is string {
 
 function optionalShort(value: unknown, max: number): value is string | undefined {
   return value === undefined || short(value, max);
+}
+
+function validMode(value: unknown): value is PartyMode {
+  return value === "standard" || value === "large";
 }
 
 
